@@ -154,3 +154,8 @@ is bounded and still applies. The 2,000-line case was paying for text splitting,
 not the alignment (the trim leaves a 1x1 region): `split_lines` now uses the
 native `str.split` with the trailing empty part dropped, which took it from
 210 ms to 20.5 ms — and the coarse and apply cases down with it.
+
+## License
+
+Licensed under either of [MIT](LICENSE-MIT) or [Apache License 2.0](LICENSE-APACHE) at
+your option.
