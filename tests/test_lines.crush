@@ -1,0 +1,95 @@
+// Line alignment: insert, delete, replace, prefix/suffix trimming, empties.
+
+import diff
+import lib.support { check_int, check_str, check_bool, check_false }
+import crush_test { suite_new, suite_test, suite_run }
+
+fn kinds(changes) {
+    let out = []
+    let i = 0
+    while i < len(changes) {
+        out = out + [changes[i]["kind"]]
+        i = i + 1
+    }
+    return out
+}
+
+fn kind_at(changes, i) {
+    return changes[i]["kind"]
+}
+
+fn main() {
+    let s = suite_new("diff.lines", "tests/test_lines.crush")
+    suite_test(s, "lines", || {
+        let same = diff.diff_lines("a\nb\nc\n", "a\nb\nc\n")
+        check_int("same count", len(same), 3)
+        check_str("same first", kind_at(same, 0), "equal")
+        check_str("same text", same[1]["text"], "b")
+
+        let inserted = diff.diff_lines("a\nc\n", "a\nb\nc\n")
+        check_int("insert count", len(inserted), 3)
+        check_str("insert kind", kind_at(inserted, 1), "insert")
+        check_str("insert text", inserted[1]["text"], "b")
+        check_int("insert old position", inserted[1]["old"], 1)
+        check_int("insert new index", inserted[1]["new"], 1)
+
+        let deleted = diff.diff_lines("a\nb\nc\n", "a\nc\n")
+        check_int("delete count", len(deleted), 3)
+        check_str("delete kind", kind_at(deleted, 1), "delete")
+        check_str("delete text", deleted[1]["text"], "b")
+        check_int("delete old index", deleted[1]["old"], 1)
+
+        let replaced = diff.diff_lines("a\nb\nc\n", "a\nx\nc\n")
+        check_int("replace count", len(replaced), 4)
+        check_str("replace delete", kind_at(replaced, 1), "delete")
+        check_str("replace insert", kind_at(replaced, 2), "insert")
+        check_str("replace text", replaced[2]["text"], "x")
+
+        // Prefix and suffix are trimmed, so only the middle is aligned.
+        let trimmed = diff.diff_lines("a\nb\nc\nd\n", "a\nB\nc\nd\n")
+        check_int("trim count", len(trimmed), 5)
+        check_str("trim kind", kind_at(trimmed, 1), "delete")
+        check_str("trim insert", kind_at(trimmed, 2), "insert")
+        check_str("trim tail", trimmed[4]["text"], "d")
+
+        let from_nothing = diff.diff_lines("", "a\nb\n")
+        check_int("empty old count", len(from_nothing), 2)
+        check_str("empty old kind", kind_at(from_nothing, 0), "insert")
+        check_int("empty old position", from_nothing[0]["old"], 0)
+
+        let to_nothing = diff.diff_lines("a\nb\n", "")
+        check_int("empty new count", len(to_nothing), 2)
+        check_str("empty new kind", kind_at(to_nothing, 0), "delete")
+
+        let both_empty = diff.diff_lines("", "")
+        check_int("both empty", len(both_empty), 0)
+
+        // A blank line is a line, not a separator.
+        let blank = diff.diff_lines("a\n\nb\n", "a\n\nc\n")
+        check_int("blank count", len(blank), 4)
+        check_str("blank equal", blank[1]["text"], "")
+
+        // Trailing newline only: same text, so the last line becomes a change pair.
+        let newline_only = diff.diff_lines("a", "a\n")
+        check_int("newline count", len(newline_only), 2)
+        check_str("newline delete", kind_at(newline_only, 0), "delete")
+        check_str("newline insert", kind_at(newline_only, 1), "insert")
+
+        let no_newline = diff.diff_lines("a\nb", "a\nb")
+        check_int("both unterminated", len(no_newline), 2)
+        check_str("both unterminated kind", kind_at(no_newline, 0), "equal")
+
+        // Everything replaced.
+        let wholesale = diff.diff_lines("a\nb\n", "x\ny\n")
+        check_int("wholesale count", len(wholesale), 4)
+        check_str("wholesale first", kind_at(wholesale, 0), "delete")
+        check_str("wholesale last", kind_at(wholesale, 3), "insert")
+
+        // Duplicate lines still align (LCS, not a uniqueness heuristic).
+        let dupes = diff.diff_lines("a\na\na\n", "a\nb\na\n")
+        check_int("dupes count", len(dupes), 4)
+        check_str("dupes middle delete", kind_at(dupes, 1), "delete")
+        check_str("dupes middle insert", kind_at(dupes, 2), "insert")
+    })
+    suite_run(s, "text", "")
+}

@@ -1,0 +1,111 @@
+// Benchmarks for the diff paths, run with ./bench.sh (needs the time
+// capability, so they stay out of run-tests.sh).
+//
+// The interesting comparison is the LCS alignment against the coarse fallback
+// above cell_cap (250,000 cells): the fallback is much faster, but it emits a
+// delete-all/insert-all patch instead of a minimal one. The inputs below sit on
+// each side of the cap with the same shape, so the numbers are comparable, and
+// the table printed first shows what each path costs in patch size.
+
+@capabilities [time.now_ms]
+
+import crush_bench { bench_new, bench_case, bench_throughput, bench_run }
+import diff
+
+fn text_of(n, tag) {
+    let lines = []
+    let i = 0
+    while i < n {
+        lines.push(tag + " " + conv.to_str(i))
+        i = i + 1
+    }
+    return str.join(lines, "\n") + "\n"
+}
+
+// `text_of(n, tag)` with every `every`-th line replaced.
+fn edited(n, tag, every) {
+    let lines = []
+    let i = 0
+    while i < n {
+        if i - (i / every) * every == 0 {
+            lines.push("changed " + tag + " " + conv.to_str(i))
+        } else {
+            lines.push(tag + " " + conv.to_str(i))
+        }
+        i = i + 1
+    }
+    return str.join(lines, "\n") + "\n"
+}
+
+// `text_of(n, tag)` with line `at` replaced.
+fn replaced(n, tag, at) {
+    let lines = []
+    let i = 0
+    while i < n {
+        if i == at {
+            lines.push("changed " + tag + " " + conv.to_str(i))
+        } else {
+            lines.push(tag + " " + conv.to_str(i))
+        }
+        i = i + 1
+    }
+    return str.join(lines, "\n") + "\n"
+}
+
+// Lines the patch would touch (equal lines are not work).
+fn changed(changes) {
+    let n = 0
+    let i = 0
+    while i < len(changes) {
+        if changes[i]["kind"] != "equal" { n = n + 1 }
+        i = i + 1
+    }
+    return n
+}
+
+fn main() {
+    // LCS path: 300x291 cells in the middle region.
+    let lcs_old = text_of(300, "line")
+    let lcs_new = edited(300, "line", 10)
+    // Just under the cap: 480x465 = 223,200 cells.
+    let edge_old = text_of(480, "line")
+    let edge_new = edited(480, "line", 16)
+    // Over the cap: 800x751 = 600,800 cells, so align() goes coarse.
+    let coarse_old = text_of(800, "row")
+    let coarse_new = edited(800, "row", 50)
+    // Nothing to align: a single change in the middle of 2,000 lines, which the
+    // prefix/suffix trim reduces to 1x1 cells.
+    let big_old = text_of(2000, "item")
+    let big_new = replaced(2000, "item", 1000)
+    let patch = diff.diff_unified(lcs_old, lcs_new, "a/f", "b/f")
+
+    print("changed lines emitted (fewer is tighter; a replacement counts twice):")
+    print("  300x300   lcs       " + conv.to_str(changed(diff.diff_lines(lcs_old, lcs_new))))
+    print("  480x480   lcs       " + conv.to_str(changed(diff.diff_lines(edge_old, edge_new))))
+    print("  800x800   coarse    " + conv.to_str(changed(diff.diff_lines(coarse_old, coarse_new))))
+    print("  2000      trimmed   " + conv.to_str(changed(diff.diff_lines(big_old, big_new))))
+    print("")
+
+    let b = bench_new("diff.crush")
+
+    bench_case(b, "lines lcs 300x300", 1, 2, 3, || {
+        diff.diff_lines(lcs_old, lcs_new)
+    })
+    bench_case(b, "lines lcs 480x480 (cap edge)", 1, 1, 3, || {
+        diff.diff_lines(edge_old, edge_new)
+    })
+    bench_case(b, "lines coarse 800x800", 1, 2, 3, || {
+        diff.diff_lines(coarse_old, coarse_new)
+    })
+    bench_case(b, "lines trimmed 2000", 1, 2, 3, || {
+        diff.diff_lines(big_old, big_new)
+    })
+    bench_throughput(b, "unified 300x300", str.len(lcs_old) + str.len(lcs_new), 1, 1, 3, || {
+        diff.diff_unified(lcs_old, lcs_new, "a/f", "b/f")
+    })
+    bench_case(b, "apply 300x300", 1, 2, 3, || {
+        diff.diff_apply(lcs_old, patch)
+    })
+
+    bench_run(b, "text")
+}

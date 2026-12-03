@@ -1,0 +1,81 @@
+// examples/diff-cli — a small command line over diff.crush, built with facet
+// and table-crush.
+//
+//   ./run.sh stat old.txt new.txt
+//   ./run.sh unified old.txt new.txt > change.patch
+//   ./run.sh apply old.txt change.patch
+//   ./run.sh --help
+//
+// Inputs are read through the filesystem sandbox (`fs.exists`/`fs.read`), so
+// run.sh passes `--fs`; nothing is written. Patch names are `a/<old>` and
+// `b/<new>`, the same shape `diff_unified` produces for polish --diff.
+
+import diff
+import facet { facet_run, facet_fail }
+import table { table_render }
+
+fn read_or_fail(spec, command, path) {
+    if fs.exists(path) != 1 { facet_fail(spec, command + ": no such file: " + path) }
+    return fs.read(path)
+}
+
+fn counts(changes) {
+    let added = 0
+    let removed = 0
+    let unchanged = 0
+    for c in changes {
+        if c["kind"] == "insert" { added = added + 1 }
+        if c["kind"] == "delete" { removed = removed + 1 }
+        if c["kind"] == "equal" { unchanged = unchanged + 1 }
+    }
+    return { "added": added, "removed": removed, "unchanged": unchanged }
+}
+
+fn show_stat(spec, args) {
+    let old_text = read_or_fail(spec, "stat", args.old)
+    let new_text = read_or_fail(spec, "stat", args.new)
+    let c = counts(diff.diff_lines(old_text, new_text))
+    let rows = [["added", c["added"]], ["removed", c["removed"]], ["unchanged", c["unchanged"]]]
+    io.print(table_render(["metric", "lines"], rows, "ascii"))
+    io.print("+" + conv.to_str(c["added"]) + " -" + conv.to_str(c["removed"]))
+    return 0
+}
+
+fn show_unified(spec, args) {
+    let old_text = read_or_fail(spec, "unified", args.old)
+    let new_text = read_or_fail(spec, "unified", args.new)
+    let patch = diff.diff_unified(old_text, new_text, "a/" + args.old, "b/" + args.new)
+    if patch == "" {
+        io.print("no changes")
+        return 0
+    }
+    // print() appends a newline and the patch already ends in one: drop the
+    // last byte so a redirected patch file has no blank line at the end.
+    print(patch[0:str.len(patch) - 1])
+    return 0
+}
+
+fn show_apply(spec, args) {
+    let old_text = read_or_fail(spec, "apply", args.old)
+    let patch = read_or_fail(spec, "apply", args.patch)
+    let applied = diff.diff_apply(old_text, patch)
+    if applied["ok"] == false {
+        io.print("patch does not apply: " + applied["error"])
+        sys.exit(1)
+    }
+    // Same newline handling as `unified`: print() adds one.
+    let text = applied["text"]
+    if str.ends_with(text, "\n") { text = text[0:len(text) - 1] }
+    print(text)
+    return 0
+}
+
+fn main() {
+    let stat_cmd = { name: "stat", help: "count added, removed and unchanged lines", positionals: [{ name: "old", required: true, help: "old file" }, { name: "new", required: true, help: "new file" }] }
+    let unified_cmd = { name: "unified", help: "print a unified patch for two files", positionals: [{ name: "old", required: true, help: "old file" }, { name: "new", required: true, help: "new file" }] }
+    let apply_cmd = { name: "apply", help: "apply a patch file to a file and print the result", positionals: [{ name: "old", required: true, help: "old file" }, { name: "patch", required: true, help: "unified patch" }] }
+
+    let spec = { name: "diff", version: "0.1.0", about: "diff.crush from the command line.", epilog: "Exit status: 0 ok, 1 patch does not apply, 2 bad arguments.", subcommands: [stat_cmd, unified_cmd, apply_cmd] }
+
+    facet_run(spec, { stat: |args| => show_stat(spec, args), unified: |args| => show_unified(spec, args), apply: |args| => show_apply(spec, args) })
+}

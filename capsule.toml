@@ -1,0 +1,11 @@
+[capsule]
+name        = "diff"
+version     = "0.1.0"
+description = "Line diffs, unified patches, and patch application for Crush."
+entry       = "src/diff.crush"
+language    = "crush"
+category    = "library"
+
+[capabilities]
+required = []
+optional = []

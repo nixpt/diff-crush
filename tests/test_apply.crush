@@ -1,0 +1,74 @@
+// Applying: round trips, the newline marker, and rejection.
+
+import diff
+import lib.support { check_int, check_str, check_bool, check_false }
+import crush_test { suite_new, suite_test, suite_run }
+
+fn roundtrip(label, old_text, new_text) {
+    let patch = diff.diff_unified(old_text, new_text, "a/f", "b/f")
+    let r = diff.diff_apply(old_text, patch)
+    check_bool(label + " applies", r["ok"])
+    check_str(label + " result", r["text"], new_text)
+}
+
+fn main() {
+    let s = suite_new("diff.apply", "tests/test_apply.crush")
+    suite_test(s, "apply", || {
+        roundtrip("replace", "a\nb\nc\n", "a\nX\nc\n")
+        roundtrip("insert", "a\nc\n", "a\nb\nc\n")
+        roundtrip("delete", "a\nb\nc\n", "a\nc\n")
+        roundtrip("shrink", "a\nb\n", "")
+        roundtrip("grow", "", "a\nb\n")
+        roundtrip("identical", "a\nb\n", "a\nb\n")
+        roundtrip("far apart", "1\n2\n3\n4\n5\n6\n7\n8\n", "X\n2\n3\n4\n5\n6\n7\nY\n")
+        roundtrip("multiline", "a\nb\nc\nd\ne\n", "a\nB\nC\nd\ne\n")
+        roundtrip("blank lines", "a\n\n\nb\n", "a\n\nc\n\nb\n")
+        roundtrip("no final newline", "a\nb", "a\nc")
+        roundtrip("gains newline", "a", "a\n")
+        roundtrip("loses newline", "a\nb\n", "a\nb")
+        roundtrip("only newline", "a", "a\nb")
+        roundtrip("crlf", "a\r\nb\n", "a\r\nB\n")
+
+        // A patch whose hunks never reach the last line keeps its missing newline.
+        let long_old = "a\nb\nc\nd\ne"
+        let long_new = "X\nb\nc\nd\ne"
+        let long_patch = diff.diff_unified(long_old, long_new, "a/f", "b/f")
+        let kept = diff.diff_apply(long_old, long_patch)
+        check_str("unterminated tail kept", kept["text"], "X\nb\nc\nd\ne")
+        let untouched_unterminated = diff.diff_apply("a\nb", "")
+        check_str("empty patch keeps no newline", untouched_unterminated["text"], "a\nb")
+
+        // A patch echoed with an extra newline still applies; text that is not a
+        // patch is rejected instead of silently returning the input.
+        let small = diff.diff_unified("a\n", "b\n", "a/f", "b/f")
+        let spaced = diff.diff_apply("a\n", small + "\n")
+        check_bool("trailing blank ok", spaced["ok"])
+        check_str("trailing blank text", spaced["text"], "b\n")
+        let garbage = diff.diff_apply("a\n", "not a patch\n")
+        check_false("garbage rejected", garbage["ok"])
+
+        // Applying with no patch returns the input.
+        let untouched = diff.diff_apply("a\nb\n", "")
+        check_bool("empty patch", untouched["ok"])
+        check_str("empty patch text", untouched["text"], "a\nb\n")
+
+        // A patch against different text is rejected, not applied blindly.
+        let patch = diff.diff_unified("a\nb\nc\n", "a\nX\nc\n", "a/f", "b/f")
+        let wrong = diff.diff_apply("a\nY\nc\n", patch)
+        check_false("mismatch rejected", wrong["ok"])
+        check_str("mismatch text empty", wrong["text"], "")
+        check_str("mismatch error", wrong["error"], "context mismatch at old line 2")
+
+        // Malformed headers and unknown lines are errors.
+        let bad_header = diff.diff_apply("a\n", "@@ nope @@\n-a\n+b\n")
+        check_false("bad header", bad_header["ok"])
+        let bad_line = diff.diff_apply("a\n", "@@ -1 +1 @@\n*a\n")
+        check_false("bad line", bad_line["ok"])
+
+        // A patch that inserts at the end of a file without a final newline.
+        let tail = diff.diff_unified("a", "a\nb", "a/f", "b/f")
+        let applied = diff.diff_apply("a", tail)
+        check_str("tail result", applied["text"], "a\nb")
+    })
+    suite_run(s, "text", "")
+}

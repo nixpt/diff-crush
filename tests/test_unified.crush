@@ -1,0 +1,84 @@
+// Unified patch shape: headers, hunk ranges, context, markers.
+
+import diff
+import lib.support { check_int, check_str, line_of }
+import crush_test { suite_new, suite_test, suite_run }
+
+fn main() {
+    let s = suite_new("diff.unified", "tests/test_unified.crush")
+    suite_test(s, "unified", || {
+        let base = "1\n2\n3\n4\n5\n6\n7\n8\n9\n"
+        let edited = "1\n2\n3\nX\n5\n6\n7\n8\n9\n"
+        let patch = diff.diff_unified(base, edited, "a/f.txt", "b/f.txt")
+        check_int("patch lines", len(str.split(patch, "\n")), 12)
+        check_str("old name", line_of(patch, 1), "--- a/f.txt")
+        check_str("new name", line_of(patch, 2), "+++ b/f.txt")
+        check_str("range", line_of(patch, 3), "@@ -1,7 +1,7 @@")
+        check_str("context first", line_of(patch, 4), " 1")
+        check_str("deleted", line_of(patch, 7), "-4")
+        check_str("inserted", line_of(patch, 8), "+X")
+        check_str("context last", line_of(patch, 11), " 7")
+
+        // Identical text has no patch at all.
+        check_str("identical", diff.diff_unified("a\n", "a\n", "a/f", "b/f"), "")
+
+        // Two changes far apart become two hunks; close ones merge.
+        let far_new = "X\n2\n3\n4\n5\n6\n7\n8\nY\n"
+        let far = diff.diff_unified(base, far_new, "a/f", "b/f")
+        check_int("far hunks", count_prefix(far, "@@ "), 2)
+        let near_new = "1\n2\nX\n4\n5\n6\nY\n8\n9\n"
+        let near = diff.diff_unified(base, near_new, "a/f", "b/f")
+        check_int("near hunks", count_prefix(near, "@@ "), 1)
+
+        // Insertion at the very start: three context lines follow, so the old side
+        // starts at line 1.
+        let head = diff.diff_unified("a\nb\nc\nd\ne\n", "x\na\nb\nc\nd\ne\n", "a/f", "b/f")
+        check_str("head range", line_of(head, 3), "@@ -1,3 +1,4 @@")
+        check_str("head insert", line_of(head, 4), "+x")
+
+        // Insertion into an empty file: no old lines at all.
+        let grow = diff.diff_unified("", "a\nb\n", "a/f", "b/f")
+        check_str("grow range", line_of(grow, 3), "@@ -0,0 +1,2 @@")
+        check_str("grow first", line_of(grow, 4), "+a")
+
+        // Deletion to an empty file: no new lines.
+        let shrink = diff.diff_unified("a\nb\n", "", "a/f", "b/f")
+        check_str("shrink range", line_of(shrink, 3), "@@ -1,2 +0,0 @@")
+
+        // Single-line sides drop the ",1".
+        let one = diff.diff_unified("a\n", "b\n", "a/f", "b/f")
+        check_str("single range", line_of(one, 3), "@@ -1 +1 @@")
+        check_str("single delete", line_of(one, 4), "-a")
+        check_str("single insert", line_of(one, 5), "+b")
+
+        // A trailing-newline difference is shown with the marker.
+        let eol = diff.diff_unified("a", "a\n", "a/f", "b/f")
+        check_int("eol lines", len(str.split(eol, "\n")), 7)
+        check_str("eol delete", line_of(eol, 4), "-a")
+        check_str("eol marker", line_of(eol, 5), "\\ No newline at end of file")
+        check_str("eol insert", line_of(eol, 6), "+a")
+
+        // Both unterminated: the context line keeps its marker.
+        let both = diff.diff_unified("a\nb", "a\nB", "a/f", "b/f")
+        check_str("old marker", line_of(both, 6), "\\ No newline at end of file")
+        check_str("new marker", line_of(both, 8), "\\ No newline at end of file")
+        check_int("both markers", count_prefix(both, "\\ No newline"), 2)
+
+        // context 0 has no context lines at all.
+        let tight = diff.diff_unified_context("1\n2\n3\n4\n5\n", "1\n2\nX\n4\n5\n", "a/f", "b/f", 0)
+        check_str("tight range", line_of(tight, 3), "@@ -3 +3 @@")
+        check_int("tight lines", len(str.split(tight, "\n")), 6)
+    })
+    suite_run(s, "text", "")
+}
+
+fn count_prefix(text, prefix) {
+    let lines = str.split(text, "\n")
+    let n = 0
+    let i = 0
+    while i < len(lines) {
+        if str.starts_with(lines[i], prefix) { n = n + 1 }
+        i = i + 1
+    }
+    return n
+}

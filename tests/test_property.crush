@@ -1,0 +1,67 @@
+// Seeded property tests: every patch round-trips, and the alignment accounts
+// for every line on both sides. Inputs come from a tiny alphabet, so the
+// interesting cases (repeats, blank lines, no trailing newline) come up often.
+
+import crush_test { suite_new, suite_prop, suite_run, assert_eq, assert_true }
+import diff
+
+fn count_lines(text) {
+    if text == "" { return 0 }
+    let parts = str.split(text, "\n")
+    if str.ends_with(text, "\n") { return len(parts) - 1 }
+    return len(parts)
+}
+
+// 0..6 lines from a 4-line alphabet, joined without a trailing newline
+fn gen_text(_i) {
+    let lines = []
+    let n = math.random_int(0, 6)
+    let k = 0
+    while k < n {
+        let pick = math.random_int(0, 3)
+        if pick == 0 { lines.push("alpha") }
+        if pick == 1 { lines.push("beta") }
+        if pick == 2 { lines.push("") }
+        if pick == 3 { lines.push("gamma") }
+        k = k + 1
+    }
+    return str.join(lines, "\n")
+}
+
+fn main() {
+    let s = suite_new("diff.property", "tests/test_property.crush")
+
+    suite_prop(s, "apply(unified(old, new)) == new", 7, 40, |_i| {
+        return [gen_text(0), gen_text(1)]
+        }, |pair| {
+            let old_text = pair[0]
+            let new_text = pair[1]
+            let patch = diff.diff_unified(old_text, new_text, "a/f", "b/f")
+            let applied = diff.diff_apply(old_text, patch)
+            assert_true(applied["ok"], "applies: " + json.stringify(pair))
+            assert_eq(applied["text"], new_text, "round trip: " + json.stringify(pair))
+    })
+
+    suite_prop(s, "a text against itself has no patch", 11, 30, |_i| {
+        return gen_text(0)
+        }, |text| {
+            assert_eq(diff.diff_unified(text, text, "a/f", "b/f"), "", "no patch")
+            assert_eq(diff.diff_apply(text, "")["text"], text, "empty patch is the identity")
+    })
+
+    suite_prop(s, "changes account for every line", 13, 30, |_i| {
+        return [gen_text(0), gen_text(1)]
+        }, |pair| {
+            let changes = diff.diff_lines(pair[0], pair[1])
+            let old_seen = 0
+            let new_seen = 0
+            for c in changes {
+                if c["kind"] != "insert" { old_seen = old_seen + 1 }
+                if c["kind"] != "delete" { new_seen = new_seen + 1 }
+            }
+            assert_eq(old_seen, count_lines(pair[0]), "old lines: " + json.stringify(pair))
+            assert_eq(new_seen, count_lines(pair[1]), "new lines: " + json.stringify(pair))
+    })
+
+    suite_run(s, "text", "")
+}
